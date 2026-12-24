@@ -1,6 +1,7 @@
 import { useGetMyTrustCircleQuery } from '@0xsofia/graphql'
 import { getAddress } from 'viem'
 import { SUBJECT_IDS, PREDICATE_IDS } from '../config'
+import { fetchEnsAvatar } from './ensService'
 
 export interface TrustCircleAccount {
   id: string
@@ -94,14 +95,8 @@ export async function fetchTrustCircle(
           a.image = `https://metadata.ens.domains/mainnet/avatar/${a.label}`
           return
         }
-        // 2. ENSTATE for .box and others
-        try {
-          const res = await fetch(`https://enstate.rs/n/${a.label}`)
-          if (res.ok) {
-            const data = await res.json()
-            if (data.avatar) a.image = data.avatar
-          }
-        } catch {}
+        // 2. ENS avatar record for .box and others
+        a.image = await fetchEnsAvatar(a.label)
       }),
     )
   }
