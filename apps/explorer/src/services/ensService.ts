@@ -1,6 +1,8 @@
 import { getAddress } from 'viem'
+import { normalize } from 'viem/ens'
 import { seedAvatarDataUri } from '@0xsofia/design-system'
 import { useGetAccountLabelsQuery } from '@0xsofia/graphql'
+import { ensClient } from './ensClient'
 
 // Global caches: module-level singletons, saved to localStorage for a day so
 // names and avatars show at once after a reload instead of popping in.
@@ -72,9 +74,10 @@ export function isRealLabel(label?: string | null): boolean {
   return !label.startsWith('0x') && !label.includes('...')
 }
 
+/** Any dotted label can be an ENS name (.eth, .box, imported DNS names) */
 export function isEnsName(label?: string | null): boolean {
   if (!label) return false
-  return label.endsWith('.eth') || label.endsWith('.box')
+  return label.includes('.')
 }
 
 export function formatEth(addr: string): string {
@@ -121,19 +124,24 @@ export async function resolveViaGraphQL(addresses: string[]): Promise<void> {
   await inflightLabelFetch
 }
 
+/** Avatar URL of an ENS name, or null if it has none. */
+export async function fetchEnsAvatar(name: string): Promise<string | null> {
+  try {
+    return await ensClient.getEnsAvatar({ name: normalize(name) })
+  } catch {
+    return null
+  }
+}
+
 export async function resolveViaEns(address: string): Promise<void> {
   const key = address.toLowerCase()
 
-  // Use ensdata.net for reverse lookup (address → ENS name)
+  // Reverse lookup (address → primary ENS name)
   try {
-    const res = await fetch(`https://api.ensdata.net/${key}`)
-    if (res.ok) {
-      const data = await res.json()
-      if (data.ens_primary || data.ens) {
-        labelCache.set(key, data.ens_primary || data.ens)
-        if (data.avatar) avatarCache.set(key, data.avatar)
-        return
-      }
+    const name = await ensClient.getEnsName({ address: getAddress(key) })
+    if (name) {
+      labelCache.set(key, name)
+      return
     }
   } catch {}
 
@@ -151,24 +159,7 @@ export async function resolveEnsAvatar(address: string): Promise<void> {
     return
   }
 
-  // Resolve the avatar via the NAME (forward), not the address (reverse).
-  // `.box` names have no ENS reverse record, so api.ensdata.net/<address>
-  // 404s and the avatar falls back to a generated blob; the forward
-  // lookup api.ensdata.net/<name> returns the real avatar (e.g. my.box).
-  try {
-    const res = await fetch(
-      `https://api.ensdata.net/${encodeURIComponent(name)}`,
-    )
-    if (res.ok) {
-      const data = await res.json()
-      if (data.avatar) {
-        avatarCache.set(key, data.avatar)
-        return
-      }
-    }
-  } catch {}
-
-  avatarCache.set(key, null)
+  avatarCache.set(key, await fetchEnsAvatar(name))
 }
 
 /**
@@ -179,13 +170,10 @@ export async function resolveEnsToAddress(
   ensName: string,
 ): Promise<string | null> {
   try {
-    const res = await fetch(`https://api.ensdata.net/${ensName}`)
-    if (res.ok) {
-      const data = await res.json()
-      if (data.address) return data.address
-    }
-  } catch {}
-  return null
+    return await ensClient.getEnsAddress({ name: normalize(ensName) })
+  } catch {
+    return null
+  }
 }
 
 async function resolveAvatars(

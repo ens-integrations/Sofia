@@ -8,11 +8,23 @@ vi.mock('@0xsofia/graphql', () => ({
   },
 }))
 
+vi.mock('@/services/ensClient', () => ({
+  ensClient: {
+    getEnsAddress: vi.fn(),
+    getEnsAvatar: vi.fn(),
+    getEnsName: vi.fn(),
+  },
+}))
+
 // eslint-disable-next-line import/first
 import { useGetAccountLabelsQuery } from '@0xsofia/graphql'
 // eslint-disable-next-line import/first
+import { ensClient } from '@/services/ensClient'
+// eslint-disable-next-line import/first
 import {
   resolveViaGraphQL,
+  batchResolve,
+  resolveEnsToAddress,
   getDisplayName,
   getAvatarUrl,
   isRealLabel,
@@ -33,9 +45,10 @@ describe('ensService — pure helpers', () => {
     expect(isRealLabel(undefined)).toBe(false)
   })
 
-  it('isEnsName: accepts .eth and .box only', () => {
+  it('isEnsName: accepts any dotted name', () => {
     expect(isEnsName('alice.eth')).toBe(true)
     expect(isEnsName('alice.box')).toBe(true)
+    expect(isEnsName('alice.xyz')).toBe(true)
     expect(isEnsName('alice')).toBe(false)
     expect(isEnsName(null)).toBe(false)
   })
@@ -129,6 +142,44 @@ describe('ensService.resolveViaGraphQL', () => {
 
     expect(warnSpy).toHaveBeenCalled()
     warnSpy.mockRestore()
+  })
+})
+
+describe('ensService — ENS lookups', () => {
+  it('resolveEnsToAddress: normalizes the name, null when it fails', async () => {
+    const addr = '0x7777777777777777777777777777777777777777'
+    vi.mocked(ensClient.getEnsAddress).mockResolvedValueOnce(addr)
+    expect(await resolveEnsToAddress('Alice.eth')).toBe(addr)
+    expect(ensClient.getEnsAddress).toHaveBeenCalledWith({ name: 'alice.eth' })
+
+    vi.mocked(ensClient.getEnsAddress).mockRejectedValueOnce(new Error('boom'))
+    expect(await resolveEnsToAddress('alice.eth')).toBeNull()
+  })
+
+  it('batchResolve: resolves the primary name, then its avatar', async () => {
+    const addr = '0x8888888888888888888888888888888888888888'
+    const image = 'https://example.com/dave.png'
+    mockedFetcher.mockReturnValue(() => Promise.resolve({ accounts: [] }))
+    vi.mocked(ensClient.getEnsName).mockResolvedValueOnce('dave.eth')
+    vi.mocked(ensClient.getEnsAvatar).mockResolvedValueOnce(image)
+
+    await batchResolve([addr], () => {})
+
+    expect(getDisplayName(addr)).toBe('dave.eth')
+    expect(ensClient.getEnsAvatar).toHaveBeenCalledWith({ name: 'dave.eth' })
+    expect(getAvatarUrl(addr)).toBe(image)
+  })
+
+  it('batchResolve: keeps the name when the avatar lookup fails', async () => {
+    const addr = '0x9999999999999999999999999999999999999999'
+    mockedFetcher.mockReturnValue(() => Promise.resolve({ accounts: [] }))
+    vi.mocked(ensClient.getEnsName).mockResolvedValueOnce('erin.eth')
+    vi.mocked(ensClient.getEnsAvatar).mockRejectedValueOnce(new Error('boom'))
+
+    await batchResolve([addr], () => {})
+
+    expect(getDisplayName(addr)).toBe('erin.eth')
+    expect(getAvatarUrl(addr)).toMatch(/^data:/)
   })
 })
 
